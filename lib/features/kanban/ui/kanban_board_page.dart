@@ -124,6 +124,7 @@ class _KanbanBoardPageState extends State<KanbanBoardPage> {
         content: Text(message),
         behavior: SnackBarBehavior.floating,
         backgroundColor: AppColors.bgSnack,
+        showCloseIcon: true,
       ),
     );
   }

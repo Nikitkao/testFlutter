@@ -18,6 +18,9 @@ ThemeData buildAppTheme() {
     snackBarTheme: const SnackBarThemeData(
       backgroundColor: AppColors.bgSnack,
       behavior: SnackBarBehavior.floating,
+      contentTextStyle: TextStyle(color: AppColors.textPrimary, fontSize: 14),
+      actionTextColor: AppColors.accent,
+      closeIconColor: AppColors.textPrimary,
     ),
   );
 }

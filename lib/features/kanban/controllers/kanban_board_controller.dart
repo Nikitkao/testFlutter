@@ -35,21 +35,9 @@ class KanbanBoardController extends ChangeNotifier {
 
     try {
       final tasks = await _apiService.fetchTasks();
-      final grouped = _groupTasks(tasks);
-      final sortedParentIds = grouped.keys.toList()..sort();
-      final namesByTaskId = <int, String>{
-        for (final task in tasks) task.indicatorToMoId: task.name,
-      };
-
-      _columns = List.generate(sortedParentIds.length, (index) {
-        final parentId = sortedParentIds[index];
-        final inferredName = namesByTaskId[parentId]?.trim() ?? '';
-        final label = inferredName.isEmpty
-            ? 'Папка ${index + 1}'
-            : inferredName;
-        return FolderColumn(parentId: parentId, label: label);
-      });
-      _tasksByFolder = grouped;
+      final prepared = _buildBoardStructure(tasks);
+      _columns = prepared.columns;
+      _tasksByFolder = prepared.tasksByFolder;
       _syncText = 'Данные загружены';
     } catch (error) {
       _errorText = error.toString();
@@ -80,6 +68,9 @@ class KanbanBoardController extends ChangeNotifier {
     );
     if (sourceIndex < 0) {
       return 'Нельзя переместить задачу: карточка не найдена.';
+    }
+    if (task.indicatorToMoId == toParentId) {
+      return 'Нельзя переместить задачу в саму себя.';
     }
 
     final clampedIndex = min(max(toIndex, 0), destinationList.length);
@@ -113,16 +104,72 @@ class KanbanBoardController extends ChangeNotifier {
     }
   }
 
-  Map<int, List<KanbanTask>> _groupTasks(List<KanbanTask> tasks) {
+  _BoardStructure _buildBoardStructure(List<KanbanTask> tasks) {
+    final byId = <int, KanbanTask>{
+      for (final task in tasks) task.indicatorToMoId: task,
+    };
+    final parentIds = <int>{for (final task in tasks) task.parentId};
+
+    final knownFolderIds = parentIds.where(byId.containsKey).toSet();
+    final unknownFolderIds = parentIds.difference(knownFolderIds);
+
+    final orderedKnownFolderIds = knownFolderIds.toList()
+      ..sort((a, b) {
+        final taskA = byId[a]!;
+        final taskB = byId[b]!;
+        final byOrder = taskA.order.compareTo(taskB.order);
+        if (byOrder != 0) {
+          return byOrder;
+        }
+        return taskA.name.compareTo(taskB.name);
+      });
+
+    final orderedUnknownFolderIds = unknownFolderIds.toList()..sort();
+
+    final columns = <FolderColumn>[];
     final grouped = <int, List<KanbanTask>>{};
-    for (final task in tasks) {
-      grouped.putIfAbsent(task.parentId, () => []);
-      grouped[task.parentId]!.add(task);
+    for (var i = 0; i < orderedKnownFolderIds.length; i++) {
+      final folderId = orderedKnownFolderIds[i];
+      final folderName = byId[folderId]!.name.trim();
+      columns.add(
+        FolderColumn(
+          parentId: folderId,
+          label: folderName.isEmpty ? 'Папка ${i + 1}' : folderName,
+        ),
+      );
+      grouped[folderId] = <KanbanTask>[];
     }
+
+    for (var i = 0; i < orderedUnknownFolderIds.length; i++) {
+      final folderId = orderedUnknownFolderIds[i];
+      columns.add(
+        FolderColumn(
+          parentId: folderId,
+          label: orderedUnknownFolderIds.length == 1
+              ? 'Без названия'
+              : 'Без названия ${i + 1}',
+        ),
+      );
+      grouped[folderId] = <KanbanTask>[];
+    }
+
+    // Folder descriptors are used as columns and should not appear as cards.
+    for (final task in tasks) {
+      if (knownFolderIds.contains(task.indicatorToMoId)) {
+        continue;
+      }
+      final bucket = grouped[task.parentId];
+      if (bucket == null) {
+        continue;
+      }
+      bucket.add(task);
+    }
+
     for (final entry in grouped.entries) {
       entry.value.sort((a, b) => a.order.compareTo(b.order));
     }
-    return grouped;
+
+    return _BoardStructure(columns: columns, tasksByFolder: grouped);
   }
 
   Map<int, List<KanbanTask>> _cloneBoard(Map<int, List<KanbanTask>> source) {
@@ -249,4 +296,11 @@ class KanbanBoardController extends ChangeNotifier {
     }
     return indexed;
   }
+}
+
+class _BoardStructure {
+  const _BoardStructure({required this.columns, required this.tasksByFolder});
+
+  final List<FolderColumn> columns;
+  final Map<int, List<KanbanTask>> tasksByFolder;
 }
