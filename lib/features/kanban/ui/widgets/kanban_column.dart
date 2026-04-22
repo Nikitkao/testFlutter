@@ -150,24 +150,37 @@ class _KanbanColumnState extends State<KanbanColumn> {
         ],
       ),
       child: Padding(
-        padding: EdgeInsets.all(widget.compact ? AppSpacing.md : AppSpacing.md),
+        padding: const EdgeInsets.all(AppSpacing.md),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              widget.column.label,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: widget.compact ? 15 : 17,
-                fontWeight: FontWeight.w700,
-                color: AppColors.textPrimary,
+            SizedBox(
+              height: widget.compact ? 56 : 64,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Text(
+                      widget.column.label,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: widget.compact ? 15 : 17,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.textPrimary,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: AppSpacing.xs - 2),
+                  Text(
+                    'Задач: ${widget.tasks.length}',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: AppColors.textMuted,
+                    ),
+                  ),
+                ],
               ),
-            ),
-            const SizedBox(height: AppSpacing.xs - 2),
-            Text(
-              'Задач: ${widget.tasks.length}',
-              style: const TextStyle(fontSize: 12, color: AppColors.textMuted),
             ),
             const SizedBox(height: AppSpacing.md - 2),
             Expanded(
@@ -196,86 +209,78 @@ class _KanbanColumnState extends State<KanbanColumn> {
                       );
                     }
 
-                    return ListView(
+                    final listItemCount = widget.tasks.length * 2 + 1;
+                    return ListView.builder(
                       key: _columnListAreaKey,
                       controller: _columnScrollController,
                       padding: const EdgeInsets.all(AppSpacing.sm),
-                      children: [
-                        for (
-                          var index = 0;
-                          index < widget.tasks.length;
-                          index++
-                        ) ...[
-                          DropZone(
+                      itemCount: listItemCount,
+                      itemBuilder: (context, itemIndex) {
+                        final isDropZone = itemIndex.isEven;
+                        if (isDropZone) {
+                          final toIndex = itemIndex ~/ 2;
+                          return DropZone(
                             isSaving: widget.isSaving,
                             onAccept: (details) {
                               widget.onMove(
                                 task: details.data.task,
                                 fromParentId: details.data.parentId,
                                 toParentId: widget.column.parentId,
-                                toIndex: index,
+                                toIndex: toIndex,
                               );
                             },
+                          );
+                        }
+
+                        final taskIndex = (itemIndex - 1) ~/ 2;
+                        final task = widget.tasks[taskIndex];
+                        return Padding(
+                          key: ValueKey(task.indicatorToMoId),
+                          padding: const EdgeInsets.symmetric(
+                            vertical: AppSpacing.xs,
                           ),
-                          Padding(
-                            key: ValueKey(widget.tasks[index].indicatorToMoId),
-                            padding: const EdgeInsets.symmetric(
-                              vertical: AppSpacing.xs,
+                          child: LongPressDraggable<DraggedTask>(
+                            data: DraggedTask(
+                              task: task,
+                              parentId: widget.column.parentId,
                             ),
-                            child: LongPressDraggable<DraggedTask>(
-                              data: DraggedTask(
-                                task: widget.tasks[index],
-                                parentId: widget.column.parentId,
-                              ),
-                              maxSimultaneousDrags: widget.isSaving ? 0 : 1,
-                              onDragStarted: _onDragStarted,
-                              onDragUpdate: (details) {
-                                _onDragUpdate(details.globalPosition);
-                              },
-                              onDragEnd: (_) => _onDragFinished(),
-                              onDragCompleted: _onDragFinished,
-                              onDraggableCanceled: (velocity, offset) {
-                                _onDragFinished();
-                              },
-                              feedback: Material(
-                                color: Colors.transparent,
-                                child: SizedBox(
-                                  width: widget.compact
-                                      ? widget.columnWidth - 64
-                                      : 280,
-                                  child: TaskCard(
-                                    task: widget.tasks[index],
-                                    showGrip: false,
-                                    compact: widget.compact,
-                                  ),
-                                ),
-                              ),
-                              childWhenDragging: Opacity(
-                                opacity: 0.35,
+                            maxSimultaneousDrags: widget.isSaving ? 0 : 1,
+                            onDragStarted: _onDragStarted,
+                            onDragUpdate: (details) {
+                              _onDragUpdate(details.globalPosition);
+                            },
+                            onDragEnd: (_) => _onDragFinished(),
+                            onDragCompleted: _onDragFinished,
+                            onDraggableCanceled: (velocity, offset) {
+                              _onDragFinished();
+                            },
+                            feedback: Material(
+                              color: Colors.transparent,
+                              child: SizedBox(
+                                width: widget.compact
+                                    ? widget.columnWidth - 64
+                                    : 280,
                                 child: TaskCard(
-                                  task: widget.tasks[index],
+                                  task: task,
+                                  showGrip: false,
                                   compact: widget.compact,
                                 ),
                               ),
+                            ),
+                            childWhenDragging: Opacity(
+                              opacity: 0.35,
                               child: TaskCard(
-                                task: widget.tasks[index],
+                                task: task,
                                 compact: widget.compact,
                               ),
                             ),
+                            child: TaskCard(
+                              task: task,
+                              compact: widget.compact,
+                            ),
                           ),
-                        ],
-                        DropZone(
-                          isSaving: widget.isSaving,
-                          onAccept: (details) {
-                            widget.onMove(
-                              task: details.data.task,
-                              fromParentId: details.data.parentId,
-                              toParentId: widget.column.parentId,
-                              toIndex: widget.tasks.length,
-                            );
-                          },
-                        ),
-                      ],
+                        );
+                      },
                     );
                   },
                 ),

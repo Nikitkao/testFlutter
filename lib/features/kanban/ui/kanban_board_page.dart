@@ -183,6 +183,7 @@ class _KanbanBoardPageState extends State<KanbanBoardPage> {
                                 return ListView.separated(
                                   scrollDirection: Axis.horizontal,
                                   controller: _boardScrollController,
+                                  cacheExtent: isMobile ? 900 : 1400,
                                   padding: EdgeInsets.symmetric(
                                     horizontal: horizontalPadding,
                                     vertical: verticalPadding,
@@ -194,16 +195,19 @@ class _KanbanBoardPageState extends State<KanbanBoardPage> {
                                             .parentId] ??
                                         [];
 
-                                    return KanbanColumn(
-                                      column: column,
-                                      tasks: tasks,
-                                      isSaving: _controller.isSaving,
-                                      onMove: _onMoveTask,
-                                      onDragUpdateGlobal: _autoScrollDuringDrag,
-                                      onDragStartGlobal: _startAutoScroll,
-                                      onDragEndGlobal: _stopAutoScroll,
-                                      columnWidth: columnWidth,
-                                      compact: isMobile,
+                                    return RepaintBoundary(
+                                      child: KanbanColumn(
+                                        column: column,
+                                        tasks: tasks,
+                                        isSaving: _controller.isSaving,
+                                        onMove: _onMoveTask,
+                                        onDragUpdateGlobal:
+                                            _autoScrollDuringDrag,
+                                        onDragStartGlobal: _startAutoScroll,
+                                        onDragEndGlobal: _stopAutoScroll,
+                                        columnWidth: columnWidth,
+                                        compact: isMobile,
+                                      ),
                                     );
                                   },
                                   separatorBuilder: (context, separatorIndex) =>

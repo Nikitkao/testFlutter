@@ -7,6 +7,8 @@ import '../models/kanban_task.dart';
 import '../services/indicators_api_service.dart';
 
 class KanbanBoardController extends ChangeNotifier {
+  static const int _saveConcurrency = 4;
+
   KanbanBoardController({IndicatorsApiService? apiService})
     : _apiService = apiService ?? IndicatorsApiService();
 
@@ -180,6 +182,7 @@ class KanbanBoardController extends ChangeNotifier {
   ) async {
     final previousById = _indexByTaskId(previousState);
     final nextById = _indexByTaskId(nextState);
+    final jobs = <Future<void> Function()>[];
 
     for (final entry in nextById.entries) {
       final current = entry.value;
@@ -188,21 +191,54 @@ class KanbanBoardController extends ChangeNotifier {
         continue;
       }
 
-      if (previous.parentId != current.parentId) {
-        await _apiService.saveTaskField(
-          indicatorToMoId: current.indicatorToMoId,
-          fieldName: 'parent_id',
-          fieldValue: current.parentId.toString(),
-        );
+      final parentChanged = previous.parentId != current.parentId;
+      final orderChanged = previous.order != current.order;
+      if (!parentChanged && !orderChanged) {
+        continue;
       }
-      if (previous.order != current.order) {
-        await _apiService.saveTaskField(
-          indicatorToMoId: current.indicatorToMoId,
-          fieldName: 'order',
-          fieldValue: current.order.toString(),
-        );
+
+      jobs.add(() async {
+        // Keep per-task field updates ordered for backend consistency.
+        if (parentChanged) {
+          await _apiService.saveTaskField(
+            indicatorToMoId: current.indicatorToMoId,
+            fieldName: 'parent_id',
+            fieldValue: current.parentId.toString(),
+          );
+        }
+        if (orderChanged) {
+          await _apiService.saveTaskField(
+            indicatorToMoId: current.indicatorToMoId,
+            fieldName: 'order',
+            fieldValue: current.order.toString(),
+          );
+        }
+      });
+    }
+
+    await _runWithConcurrencyLimit(jobs: jobs, concurrency: _saveConcurrency);
+  }
+
+  Future<void> _runWithConcurrencyLimit({
+    required List<Future<void> Function()> jobs,
+    required int concurrency,
+  }) async {
+    if (jobs.isEmpty) {
+      return;
+    }
+
+    final workerCount = min(concurrency, jobs.length);
+    var cursor = 0;
+
+    Future<void> worker() async {
+      while (cursor < jobs.length) {
+        final currentIndex = cursor;
+        cursor += 1;
+        await jobs[currentIndex]();
       }
     }
+
+    await Future.wait(List.generate(workerCount, (_) => worker()));
   }
 
   Map<int, KanbanTask> _indexByTaskId(Map<int, List<KanbanTask>> board) {
