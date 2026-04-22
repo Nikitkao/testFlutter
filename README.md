@@ -1,17 +1,24 @@
 # testflutter
 
-A new Flutter project.
+Kanban-доска для задач KPI-Drive на Flutter.
 
-## Getting Started
+## Запуск
 
-This project is a starting point for a Flutter application.
+Токен API не хранится в репозитории. Передай его через `--dart-define`.
 
-A few resources to get you started if this is your first Flutter project:
+Пример запуска в Chrome для локального теста:
 
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
+```bash
+flutter run -d chrome \
+  --dart-define=KPI_BEARER_TOKEN=your_token_here \
+  --web-browser-flag "--disable-web-security" \
+  --web-browser-flag "--user-data-dir=/tmp/flutter_chrome_dev_single"
+```
 
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+Пример обычного запуска (без web-флагов):
+
+```bash
+flutter run --dart-define=KPI_BEARER_TOKEN=your_token_here
+```
+
+Если токен не передан, приложение покажет понятную ошибку конфигурации.
