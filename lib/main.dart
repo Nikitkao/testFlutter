@@ -82,9 +82,9 @@ class ApiConfig {
       'name,indicator_to_mo_id,parent_id,order';
   static const String authUserId = '40';
 
-  static const String savePeriodStart = '2025-09-01';
-  static const String savePeriodEnd = '2025-09-30';
-  static const String savePeriodKey = 'month';
+  static const String savePeriodStart = fetchPeriodStart;
+  static const String savePeriodEnd = fetchPeriodEnd;
+  static const String savePeriodKey = fetchPeriodKey;
 }
 
 class IndicatorsApi {
@@ -150,27 +150,56 @@ class IndicatorsApi {
   }
 
   dynamic _decodePayload(http.Response response) {
-    if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw Exception('Ошибка сети (${response.statusCode}). ${response.body}');
+    dynamic decoded;
+    try {
+      decoded = jsonDecode(response.body);
+    } catch (_) {
+      decoded = null;
     }
 
-    final decoded = jsonDecode(response.body);
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw Exception(
+        _extractApiMessage(decoded) ?? 'Ошибка сети (${response.statusCode}).',
+      );
+    }
+
     if (decoded is! Map<String, dynamic>) {
       return decoded;
     }
 
-    final hasStatus = decoded['status'] != null;
-    final statusString = decoded['status']?.toString().toLowerCase();
+    final statusValue = decoded['status'] ?? decoded['STATUS'];
+    final hasStatus = statusValue != null;
+    final statusString = statusValue?.toString().toLowerCase();
     final bool statusError =
         hasStatus &&
         statusString != 'ok' &&
         statusString != 'success' &&
         statusString != 'true';
     if (statusError) {
-      throw Exception(decoded['message'] ?? 'Сервер вернул ошибку.');
+      throw Exception(_extractApiMessage(decoded) ?? 'Сервер вернул ошибку.');
     }
 
     return decoded;
+  }
+
+  String? _extractApiMessage(dynamic decoded) {
+    if (decoded is! Map<String, dynamic>) {
+      return null;
+    }
+
+    final messages = decoded['MESSAGES'];
+    if (messages is Map<String, dynamic>) {
+      final error = messages['error']?.toString().trim();
+      if (error != null && error.isNotEmpty && error.toLowerCase() != 'null') {
+        return error;
+      }
+    }
+
+    final message = decoded['message']?.toString().trim();
+    if (message != null && message.isNotEmpty) {
+      return message;
+    }
+    return null;
   }
 
   List<Map<String, dynamic>> _extractTaskMaps(dynamic payload) {
@@ -209,6 +238,7 @@ class KanbanBoardPage extends StatefulWidget {
 
 class _KanbanBoardPageState extends State<KanbanBoardPage> {
   final IndicatorsApi _api = IndicatorsApi();
+  final ScrollController _boardScrollController = ScrollController();
 
   bool _isLoading = true;
   bool _isSaving = false;
@@ -222,6 +252,12 @@ class _KanbanBoardPageState extends State<KanbanBoardPage> {
   void initState() {
     super.initState();
     _loadBoard();
+  }
+
+  @override
+  void dispose() {
+    _boardScrollController.dispose();
+    super.dispose();
   }
 
   Future<void> _loadBoard() async {
@@ -312,7 +348,7 @@ class _KanbanBoardPageState extends State<KanbanBoardPage> {
     });
 
     try {
-      await _persistColumns(fromParentId, toParentId);
+      await _persistChangedTasks(previousState, _tasksByFolder);
       setState(() {
         _syncText = 'Изменения сохранены';
       });
@@ -381,22 +417,83 @@ class _KanbanBoardPageState extends State<KanbanBoardPage> {
     }
   }
 
-  Future<void> _persistColumns(int firstParentId, int secondParentId) async {
-    final parentIds = <int>{firstParentId, secondParentId};
-    for (final parentId in parentIds) {
-      final list = _tasksByFolder[parentId] ?? const <KanbanTask>[];
-      for (final task in list) {
+  Future<void> _persistChangedTasks(
+    Map<int, List<KanbanTask>> previousState,
+    Map<int, List<KanbanTask>> nextState,
+  ) async {
+    final previousById = _indexByTaskId(previousState);
+    final nextById = _indexByTaskId(nextState);
+
+    for (final entry in nextById.entries) {
+      final current = entry.value;
+      final previous = previousById[entry.key];
+
+      if (previous == null) {
+        continue;
+      }
+
+      if (previous.parentId != current.parentId) {
         await _api.saveTaskField(
-          indicatorToMoId: task.indicatorToMoId,
+          indicatorToMoId: current.indicatorToMoId,
           fieldName: 'parent_id',
-          fieldValue: task.parentId.toString(),
-        );
-        await _api.saveTaskField(
-          indicatorToMoId: task.indicatorToMoId,
-          fieldName: 'order',
-          fieldValue: task.order.toString(),
+          fieldValue: current.parentId.toString(),
         );
       }
+
+      if (previous.order != current.order) {
+        await _api.saveTaskField(
+          indicatorToMoId: current.indicatorToMoId,
+          fieldName: 'order',
+          fieldValue: current.order.toString(),
+        );
+      }
+    }
+  }
+
+  Map<int, KanbanTask> _indexByTaskId(Map<int, List<KanbanTask>> board) {
+    final indexed = <int, KanbanTask>{};
+    for (final tasks in board.values) {
+      for (final task in tasks) {
+        indexed[task.indicatorToMoId] = task;
+      }
+    }
+    return indexed;
+  }
+
+  void _autoScrollDuringDrag(Offset globalPosition) {
+    if (!_boardScrollController.hasClients) {
+      return;
+    }
+
+    final screenWidth = MediaQuery.of(context).size.width;
+    const edgeThreshold = 120.0;
+    const maxStep = 24.0;
+
+    double delta = 0;
+    if (globalPosition.dx < edgeThreshold) {
+      final t = ((edgeThreshold - globalPosition.dx) / edgeThreshold).clamp(
+        0.0,
+        1.0,
+      );
+      delta = -maxStep * t;
+    } else if (globalPosition.dx > screenWidth - edgeThreshold) {
+      final t =
+          ((globalPosition.dx - (screenWidth - edgeThreshold)) / edgeThreshold)
+              .clamp(0.0, 1.0);
+      delta = maxStep * t;
+    }
+
+    if (delta == 0) {
+      return;
+    }
+
+    final position = _boardScrollController.position;
+    final target = (position.pixels + delta).clamp(
+      position.minScrollExtent,
+      position.maxScrollExtent,
+    );
+    if (target != position.pixels) {
+      _boardScrollController.jumpTo(target);
     }
   }
 
@@ -434,6 +531,7 @@ class _KanbanBoardPageState extends State<KanbanBoardPage> {
                   }
                   return ListView.separated(
                     scrollDirection: Axis.horizontal,
+                    controller: _boardScrollController,
                     padding: const EdgeInsets.symmetric(
                       horizontal: 16,
                       vertical: 12,
@@ -446,6 +544,7 @@ class _KanbanBoardPageState extends State<KanbanBoardPage> {
                         tasks: tasks,
                         isSaving: _isSaving,
                         onMove: _onMoveTask,
+                        onDragUpdateGlobal: _autoScrollDuringDrag,
                       );
                     },
                     separatorBuilder: (_, _) => const SizedBox(width: 12),
@@ -534,6 +633,7 @@ class _KanbanColumn extends StatelessWidget {
     required this.tasks,
     required this.isSaving,
     required this.onMove,
+    required this.onDragUpdateGlobal,
   });
 
   final FolderColumn column;
@@ -546,6 +646,7 @@ class _KanbanColumn extends StatelessWidget {
     required int toIndex,
   })
   onMove;
+  final void Function(Offset globalPosition) onDragUpdateGlobal;
 
   @override
   Widget build(BuildContext context) {
@@ -604,26 +705,13 @@ class _KanbanColumn extends StatelessWidget {
                       );
                     }
 
-                    return ReorderableListView.builder(
-                      buildDefaultDragHandles: false,
-                      itemCount: tasks.length,
+                    return ListView(
                       padding: const EdgeInsets.all(8),
-                      onReorder: (oldIndex, newIndex) {
-                        onMove(
-                          task: tasks[oldIndex],
-                          fromParentId: column.parentId,
-                          toParentId: column.parentId,
-                          toIndex: newIndex,
-                        );
-                      },
-                      itemBuilder: (context, index) {
-                        final task = tasks[index];
-                        return Padding(
-                          key: ValueKey(task.indicatorToMoId),
-                          padding: const EdgeInsets.symmetric(vertical: 4),
-                          child: DragTarget<_DraggedTask>(
-                            onWillAcceptWithDetails: (_) => !isSaving,
-                            onAcceptWithDetails: (details) {
+                      children: [
+                        for (var index = 0; index < tasks.length; index++) ...[
+                          _DropZone(
+                            isSaving: isSaving,
+                            onAccept: (details) {
                               onMove(
                                 task: details.data.task,
                                 fromParentId: details.data.parentId,
@@ -631,36 +719,49 @@ class _KanbanColumn extends StatelessWidget {
                                 toIndex: index,
                               );
                             },
-                            builder: (context, _, _) {
-                              return LongPressDraggable<_DraggedTask>(
-                                data: _DraggedTask(
-                                  task: task,
-                                  parentId: column.parentId,
-                                ),
-                                maxSimultaneousDrags: isSaving ? 0 : 1,
-                                feedback: Material(
-                                  color: Colors.transparent,
-                                  child: SizedBox(
-                                    width: 280,
-                                    child: _TaskCard(
-                                      task: task,
-                                      showGrip: false,
-                                    ),
+                          ),
+                          Padding(
+                            key: ValueKey(tasks[index].indicatorToMoId),
+                            padding: const EdgeInsets.symmetric(vertical: 4),
+                            child: LongPressDraggable<_DraggedTask>(
+                              data: _DraggedTask(
+                                task: tasks[index],
+                                parentId: column.parentId,
+                              ),
+                              maxSimultaneousDrags: isSaving ? 0 : 1,
+                              onDragUpdate: (details) {
+                                onDragUpdateGlobal(details.globalPosition);
+                              },
+                              feedback: Material(
+                                color: Colors.transparent,
+                                child: SizedBox(
+                                  width: 280,
+                                  child: _TaskCard(
+                                    task: tasks[index],
+                                    showGrip: false,
                                   ),
                                 ),
-                                childWhenDragging: Opacity(
-                                  opacity: 0.35,
-                                  child: _TaskCard(task: task),
-                                ),
-                                child: ReorderableDragStartListener(
-                                  index: index,
-                                  child: _TaskCard(task: task),
-                                ),
-                              );
-                            },
+                              ),
+                              childWhenDragging: Opacity(
+                                opacity: 0.35,
+                                child: _TaskCard(task: tasks[index]),
+                              ),
+                              child: _TaskCard(task: tasks[index]),
+                            ),
                           ),
-                        );
-                      },
+                        ],
+                        _DropZone(
+                          isSaving: isSaving,
+                          onAccept: (details) {
+                            onMove(
+                              task: details.data.task,
+                              fromParentId: details.data.parentId,
+                              toParentId: column.parentId,
+                              toIndex: tasks.length,
+                            );
+                          },
+                        ),
+                      ],
                     );
                   },
                 ),
@@ -718,6 +819,35 @@ class _TaskCard extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _DropZone extends StatelessWidget {
+  const _DropZone({required this.isSaving, required this.onAccept});
+
+  final bool isSaving;
+  final void Function(DragTargetDetails<_DraggedTask>) onAccept;
+
+  @override
+  Widget build(BuildContext context) {
+    return DragTarget<_DraggedTask>(
+      onWillAcceptWithDetails: (_) => !isSaving,
+      onAcceptWithDetails: onAccept,
+      builder: (context, candidateData, rejectedData) {
+        final isHovering = candidateData.isNotEmpty;
+        return AnimatedContainer(
+          duration: const Duration(milliseconds: 120),
+          height: isHovering ? 26 : 10,
+          margin: const EdgeInsets.symmetric(vertical: 2),
+          decoration: BoxDecoration(
+            color: isHovering
+                ? const Color(0x552E87F8)
+                : const Color(0x112E87F8),
+            borderRadius: BorderRadius.circular(8),
+          ),
+        );
+      },
     );
   }
 }
