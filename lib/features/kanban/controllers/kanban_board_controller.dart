@@ -198,7 +198,6 @@ class KanbanBoardController extends ChangeNotifier {
       }
 
       jobs.add(() async {
-        // Keep per-task field updates ordered for backend consistency.
         if (parentChanged) {
           await _apiService.saveTaskField(
             indicatorToMoId: current.indicatorToMoId,
