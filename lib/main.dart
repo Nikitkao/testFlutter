@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
@@ -239,6 +240,8 @@ class KanbanBoardPage extends StatefulWidget {
 class _KanbanBoardPageState extends State<KanbanBoardPage> {
   final IndicatorsApi _api = IndicatorsApi();
   final ScrollController _boardScrollController = ScrollController();
+  Timer? _dragScrollTimer;
+  Offset? _lastDragGlobalPosition;
 
   bool _isLoading = true;
   bool _isSaving = false;
@@ -256,6 +259,7 @@ class _KanbanBoardPageState extends State<KanbanBoardPage> {
 
   @override
   void dispose() {
+    _stopAutoScroll();
     _boardScrollController.dispose();
     super.dispose();
   }
@@ -461,13 +465,38 @@ class _KanbanBoardPageState extends State<KanbanBoardPage> {
   }
 
   void _autoScrollDuringDrag(Offset globalPosition) {
+    _lastDragGlobalPosition = globalPosition;
+    _dragScrollTimer ??= Timer.periodic(
+      const Duration(milliseconds: 16),
+      (_) => _tickAutoScroll(),
+    );
+  }
+
+  void _startAutoScroll() {
+    _dragScrollTimer ??= Timer.periodic(
+      const Duration(milliseconds: 16),
+      (_) => _tickAutoScroll(),
+    );
+  }
+
+  void _stopAutoScroll() {
+    _lastDragGlobalPosition = null;
+    _dragScrollTimer?.cancel();
+    _dragScrollTimer = null;
+  }
+
+  void _tickAutoScroll() {
+    final globalPosition = _lastDragGlobalPosition;
+    if (globalPosition == null) {
+      return;
+    }
     if (!_boardScrollController.hasClients) {
       return;
     }
 
     final screenWidth = MediaQuery.of(context).size.width;
     const edgeThreshold = 120.0;
-    const maxStep = 24.0;
+    const maxStep = 30.0;
 
     double delta = 0;
     if (globalPosition.dx < edgeThreshold) {
@@ -545,6 +574,8 @@ class _KanbanBoardPageState extends State<KanbanBoardPage> {
                         isSaving: _isSaving,
                         onMove: _onMoveTask,
                         onDragUpdateGlobal: _autoScrollDuringDrag,
+                        onDragStartGlobal: _startAutoScroll,
+                        onDragEndGlobal: _stopAutoScroll,
                       );
                     },
                     separatorBuilder: (_, _) => const SizedBox(width: 12),
@@ -627,13 +658,15 @@ class _Header extends StatelessWidget {
   }
 }
 
-class _KanbanColumn extends StatelessWidget {
+class _KanbanColumn extends StatefulWidget {
   const _KanbanColumn({
     required this.column,
     required this.tasks,
     required this.isSaving,
     required this.onMove,
     required this.onDragUpdateGlobal,
+    required this.onDragStartGlobal,
+    required this.onDragEndGlobal,
   });
 
   final FolderColumn column;
@@ -647,6 +680,96 @@ class _KanbanColumn extends StatelessWidget {
   })
   onMove;
   final void Function(Offset globalPosition) onDragUpdateGlobal;
+  final void Function() onDragStartGlobal;
+  final void Function() onDragEndGlobal;
+
+  @override
+  State<_KanbanColumn> createState() => _KanbanColumnState();
+}
+
+class _KanbanColumnState extends State<_KanbanColumn> {
+  final ScrollController _columnScrollController = ScrollController();
+  final GlobalKey _columnListAreaKey = GlobalKey();
+
+  Timer? _columnDragScrollTimer;
+  Offset? _lastDragGlobalPosition;
+
+  @override
+  void dispose() {
+    _stopColumnAutoScroll();
+    _columnScrollController.dispose();
+    super.dispose();
+  }
+
+  void _onDragStarted() {
+    widget.onDragStartGlobal();
+    _columnDragScrollTimer ??= Timer.periodic(
+      const Duration(milliseconds: 16),
+      (_) => _tickColumnAutoScroll(),
+    );
+  }
+
+  void _onDragUpdate(Offset globalPosition) {
+    _lastDragGlobalPosition = globalPosition;
+    widget.onDragUpdateGlobal(globalPosition);
+  }
+
+  void _onDragFinished() {
+    widget.onDragEndGlobal();
+    _stopColumnAutoScroll();
+  }
+
+  void _stopColumnAutoScroll() {
+    _lastDragGlobalPosition = null;
+    _columnDragScrollTimer?.cancel();
+    _columnDragScrollTimer = null;
+  }
+
+  void _tickColumnAutoScroll() {
+    if (!_columnScrollController.hasClients) {
+      return;
+    }
+    final dragGlobal = _lastDragGlobalPosition;
+    final context = _columnListAreaKey.currentContext;
+    if (dragGlobal == null || context == null) {
+      return;
+    }
+
+    final box = context.findRenderObject();
+    if (box is! RenderBox || !box.hasSize) {
+      return;
+    }
+
+    final local = box.globalToLocal(dragGlobal);
+    final height = box.size.height;
+    const edgeThreshold = 90.0;
+    const maxStep = 18.0;
+
+    double delta = 0;
+    if (local.dy < edgeThreshold) {
+      final t = ((edgeThreshold - local.dy) / edgeThreshold).clamp(0.0, 1.0);
+      delta = -maxStep * t;
+    } else if (local.dy > height - edgeThreshold) {
+      final t = ((local.dy - (height - edgeThreshold)) / edgeThreshold).clamp(
+        0.0,
+        1.0,
+      );
+      delta = maxStep * t;
+    }
+
+    if (delta == 0) {
+      return;
+    }
+
+    final position = _columnScrollController.position;
+    final target = (position.pixels + delta).clamp(
+      position.minScrollExtent,
+      position.maxScrollExtent,
+    );
+    if (target != position.pixels) {
+      _columnScrollController.jumpTo(target);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -670,12 +793,12 @@ class _KanbanColumn extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              column.label,
+              widget.column.label,
               style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
             ),
             const SizedBox(height: 2),
             Text(
-              'ID папки: ${column.parentId}',
+              'ID папки: ${widget.column.parentId}',
               style: TextStyle(fontSize: 12, color: Colors.blueGrey.shade600),
             ),
             const SizedBox(height: 10),
@@ -686,17 +809,17 @@ class _KanbanColumn extends StatelessWidget {
                   borderRadius: BorderRadius.circular(12),
                 ),
                 child: DragTarget<_DraggedTask>(
-                  onWillAcceptWithDetails: (_) => !isSaving,
+                  onWillAcceptWithDetails: (_) => !widget.isSaving,
                   onAcceptWithDetails: (details) {
-                    onMove(
+                    widget.onMove(
                       task: details.data.task,
                       fromParentId: details.data.parentId,
-                      toParentId: column.parentId,
-                      toIndex: tasks.length,
+                      toParentId: widget.column.parentId,
+                      toIndex: widget.tasks.length,
                     );
                   },
                   builder: (context, _, _) {
-                    if (tasks.isEmpty) {
+                    if (widget.tasks.isEmpty) {
                       return const Center(
                         child: Text(
                           'Перетащите задачу сюда',
@@ -706,58 +829,69 @@ class _KanbanColumn extends StatelessWidget {
                     }
 
                     return ListView(
+                      key: _columnListAreaKey,
+                      controller: _columnScrollController,
                       padding: const EdgeInsets.all(8),
                       children: [
-                        for (var index = 0; index < tasks.length; index++) ...[
+                        for (
+                          var index = 0;
+                          index < widget.tasks.length;
+                          index++
+                        ) ...[
                           _DropZone(
-                            isSaving: isSaving,
+                            isSaving: widget.isSaving,
                             onAccept: (details) {
-                              onMove(
+                              widget.onMove(
                                 task: details.data.task,
                                 fromParentId: details.data.parentId,
-                                toParentId: column.parentId,
+                                toParentId: widget.column.parentId,
                                 toIndex: index,
                               );
                             },
                           ),
                           Padding(
-                            key: ValueKey(tasks[index].indicatorToMoId),
+                            key: ValueKey(widget.tasks[index].indicatorToMoId),
                             padding: const EdgeInsets.symmetric(vertical: 4),
                             child: LongPressDraggable<_DraggedTask>(
                               data: _DraggedTask(
-                                task: tasks[index],
-                                parentId: column.parentId,
+                                task: widget.tasks[index],
+                                parentId: widget.column.parentId,
                               ),
-                              maxSimultaneousDrags: isSaving ? 0 : 1,
+                              maxSimultaneousDrags: widget.isSaving ? 0 : 1,
+                              onDragStarted: _onDragStarted,
                               onDragUpdate: (details) {
-                                onDragUpdateGlobal(details.globalPosition);
+                                _onDragUpdate(details.globalPosition);
                               },
+                              onDragEnd: (_) => _onDragFinished(),
+                              onDragCompleted: _onDragFinished,
+                              onDraggableCanceled: (velocity, offset) =>
+                                  _onDragFinished(),
                               feedback: Material(
                                 color: Colors.transparent,
                                 child: SizedBox(
                                   width: 280,
                                   child: _TaskCard(
-                                    task: tasks[index],
+                                    task: widget.tasks[index],
                                     showGrip: false,
                                   ),
                                 ),
                               ),
                               childWhenDragging: Opacity(
                                 opacity: 0.35,
-                                child: _TaskCard(task: tasks[index]),
+                                child: _TaskCard(task: widget.tasks[index]),
                               ),
-                              child: _TaskCard(task: tasks[index]),
+                              child: _TaskCard(task: widget.tasks[index]),
                             ),
                           ),
                         ],
                         _DropZone(
-                          isSaving: isSaving,
+                          isSaving: widget.isSaving,
                           onAccept: (details) {
-                            onMove(
+                            widget.onMove(
                               task: details.data.task,
                               fromParentId: details.data.parentId,
-                              toParentId: column.parentId,
-                              toIndex: tasks.length,
+                              toParentId: widget.column.parentId,
+                              toIndex: widget.tasks.length,
                             );
                           },
                         ),
